@@ -1,4 +1,3 @@
-import { CONFIG } from '../_common/config';
 import type { StateBuildingId } from '../_common/models/buildings.models';
 import type { ConditionEffects } from '../_common/models/condition.models';
 import type { RandomEventPresentation } from '../_common/models/random-events.models';
@@ -10,6 +9,7 @@ import { FOOD_RESOURCE_TYPES } from '../_common/models/resource.models';
 import type {
   EndTurnIncomePulse,
   EndTurnResult,
+  MonthlyReport,
   TurnData,
   UpkeepBreakdown,
 } from '../_common/models/turn.models';
@@ -36,6 +36,11 @@ export class TurnManager {
   private static readonly HOUSE_TAX_GOLD_PER_TURN = 1;
   private static readonly MARKET_GUILD_INFLUENCE_TECHNOLOGY_ID =
     'eco-guild-influence';
+
+  static readonly RULER_FOOD_UPKEEP = 15;
+  static readonly NOBLE_FOOD_UPKEEP = 10;
+  static readonly NOBLE_GOLD_UPKEEP = 5;
+  static readonly PEASANT_FOOD_UPKEEP = 5;
 
   /** Calendar start year. Turn 1 = January 1 of this year. */
   static readonly START_YEAR = 1000;
@@ -114,6 +119,7 @@ export class TurnManager {
   private readonly rng: SeededRandom;
   private turnVersion = 0;
   private focusSpendNotifications: number[] = [];
+  private monthlyArrivals = 0;
   private conditionEffectsProvider?: () => ConditionEffects;
   private conditionTickFn?: () => void;
   private personManager?: PersonManager;
@@ -255,6 +261,7 @@ export class TurnManager {
         const housingCap = this.buildingManager.getTotalPopulation();
         const newPerson = this.personManager.tryWeeklyArrival(housingCap, this.rng);
         if (newPerson) {
+          this.monthlyArrivals++;
           this.logManager?.addNeutral(
             `A new ${newPerson.class} (${newPerson.name}) has arrived and joined your settlement.`
           );
@@ -296,8 +303,10 @@ export class TurnManager {
       this.turnData.turnNumber > 1;
 
     let upkeepPaid = true;
+    let monthlyReport: MonthlyReport | undefined;
     if (isMonthStart) {
       const upkeepCost = this.getUpkeepCost();
+      const foodNeeded = this.getFoodUpkeepTotal();
       // Apply condition upkeep multiplier if present.
       const upkeepMul = conditionEffects?.upkeepMultiplier;
       if (upkeepMul !== undefined && upkeepMul !== 1) {
@@ -305,6 +314,7 @@ export class TurnManager {
           upkeepCost[key] = Math.round((upkeepCost[key] ?? 0) * upkeepMul);
         }
       }
+      const goldCost = upkeepCost.gold ?? 0;
       const resourcesOk = this.resourceManager.spendResources(upkeepCost);
       // Pay food upkeep from the fungible food pool (any food type can cover it).
       const foodOk = resourcesOk ? this.payFoodUpkeep() : false;
@@ -315,6 +325,17 @@ export class TurnManager {
           `Upkeep could not be paid on ${this.getDateLabel()}.`
         );
       }
+      const { month, year } = TurnManager.turnToDate(this.turnData.turnNumber);
+      monthlyReport = {
+        month,
+        year,
+        upkeepPaid,
+        foodPaid: upkeepPaid ? foodNeeded : 0,
+        goldPaid: upkeepPaid ? goldCost : 0,
+        newArrivals: this.monthlyArrivals,
+        deaths: 0,
+      };
+      this.monthlyArrivals = 0;
     }
 
     return {
@@ -324,6 +345,7 @@ export class TurnManager {
       completedResearch: researchUpdate?.completedResearch,
       pendingRandomEvent,
       upkeepPaid,
+      monthlyReport,
     };
   }
 
@@ -379,20 +401,29 @@ export class TurnManager {
    * Returns only non-food costs; food is handled separately via {@link payFoodUpkeep}.
    */
   getUpkeepCost(): ResourceCost {
-    const base = { ...CONFIG.UPKEEP_COST } as ResourceCost;
-    // Strip food keys — food upkeep is paid from the fungible food pool.
-    for (const key of FOOD_RESOURCE_TYPES) {
-      delete base[key];
+    const base: ResourceCost = {};
+    if (this.personManager) {
+      let nobleGold = 0;
+      for (const p of this.personManager.getAllPeople()) {
+        if (p.class === 'noble') nobleGold += TurnManager.NOBLE_GOLD_UPKEEP;
+      }
+      if (nobleGold > 0) base.gold = nobleGold;
     }
     return base;
   }
 
-  /** Total food required this month (one food per person). */
+  /** Total food required this month based on person class. */
   getFoodUpkeepTotal(): number {
-    const pop = this.personManager
-      ? this.personManager.getPeopleCount()
-      : this.buildingManager.getTotalPopulation();
-    return pop;
+    if (this.personManager) {
+      let food = 0;
+      for (const p of this.personManager.getAllPeople()) {
+        if (p.class === 'ruler') food += TurnManager.RULER_FOOD_UPKEEP;
+        else if (p.class === 'noble') food += TurnManager.NOBLE_FOOD_UPKEEP;
+        else if (p.class === 'peasant') food += TurnManager.PEASANT_FOOD_UPKEEP;
+      }
+      return food;
+    }
+    return this.buildingManager.getTotalPopulation();
   }
 
   /**
@@ -428,22 +459,39 @@ export class TurnManager {
    * Detailed breakdown of upkeep costs for UI display.
    */
   getUpkeepBreakdown(): UpkeepBreakdown {
-    const totalPop = this.buildingManager.getTotalPopulation();
-    const baseCost = CONFIG.UPKEEP_COST as ResourceCost;
-    const baseGold = baseCost.gold ?? 0;
-    const totalFood = this.getFoodUpkeepTotal();
+    let rulerCount = 0, nobleCount = 0, peasantCount = 0;
+    if (this.personManager) {
+      for (const p of this.personManager.getAllPeople()) {
+        if (p.class === 'ruler') rulerCount++;
+        else if (p.class === 'noble') nobleCount++;
+        else if (p.class === 'peasant') peasantCount++;
+      }
+    }
+
+    const rulerFood = rulerCount * TurnManager.RULER_FOOD_UPKEEP;
+    const nobleFood = nobleCount * TurnManager.NOBLE_FOOD_UPKEEP;
+    const nobleGold = nobleCount * TurnManager.NOBLE_GOLD_UPKEEP;
+    const peasantFood = peasantCount * TurnManager.PEASANT_FOOD_UPKEEP;
+    const totalFood = rulerFood + nobleFood + peasantFood;
+    const totalGold = nobleGold;
 
     let totalFoodAvailable = 0;
     for (const type of FOOD_RESOURCE_TYPES) {
       totalFoodAvailable += this.resourceManager.getResource(type);
     }
 
+    const totalPop = this.personManager
+      ? this.personManager.getPeopleCount()
+      : this.buildingManager.getTotalPopulation();
+
     return {
-      baseGold,
-      populationFood: totalFood,
-      totalGold: baseGold,
+      rulerCount, nobleCount, peasantCount,
+      rulerFood, nobleFood, nobleGold, peasantFood,
+      totalFood, totalGold,
       totalFoodAvailable,
       totalPopulation: totalPop,
+      baseGold: totalGold,
+      populationFood: totalFood,
     };
   }
 

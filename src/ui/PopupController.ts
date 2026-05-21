@@ -3,6 +3,7 @@ import type { Engine } from 'excalibur';
 import { getIconSprite } from '../_common/icons';
 import type { GameSetupData } from '../_common/models/game-setup.models';
 import { FOOD_RESOURCE_TYPES } from '../_common/models/resource.models';
+import type { MonthlyReport } from '../_common/models/turn.models';
 import type {
   RandomEventOption,
   RandomEventPopupOptions,
@@ -29,6 +30,7 @@ import { MilitaryPopup } from './popups/MilitaryPopup';
 import { RandomEventPopup } from './popups/RandomEventPopup';
 import { ResearchPopup } from './popups/ResearchPopup';
 import { RulerPopup } from './popups/RulerPopup';
+import { MonthlyReportPopup } from './popups/MonthlyReportPopup';
 import { NpcPopup } from './popups/NpcPopup';
 import { StatePopup } from './popups/StatePopup';
 import type { TooltipProvider } from './tooltip/TooltipProvider';
@@ -70,6 +72,7 @@ export class PopupController {
   private randomEventPopup?: RandomEventPopup;
   private npcPopup?: NpcPopup;
   private logPopup?: LogPopup;
+  private monthlyReportPopup?: MonthlyReportPopup;
 
   constructor(opts: PopupControllerOptions) {
     this.addActor = opts.addActor;
@@ -94,6 +97,7 @@ export class PopupController {
     this.introductionLorePopup = undefined;
     this.randomEventPopup = undefined;
     this.logPopup = undefined;
+    this.monthlyReportPopup = undefined;
   }
 
   hasOpenPopup(): boolean {
@@ -113,7 +117,9 @@ export class PopupController {
       (this.logPopup !== undefined && !this.logPopup.isKilled()) ||
       (this.battlePopup !== undefined && !this.battlePopup.isKilled()) ||
       (this.battleResultPopup !== undefined &&
-        !this.battleResultPopup.isKilled())
+        !this.battleResultPopup.isKilled()) ||
+      (this.monthlyReportPopup !== undefined &&
+        !this.monthlyReportPopup.isKilled())
     );
   }
 
@@ -420,6 +426,25 @@ export class PopupController {
       },
     });
     this.marketTradePopup = popup;
+    this.addActor(popup);
+  }
+
+  showMonthlyReportPopup(report: MonthlyReport, onDismiss?: () => void): void {
+    if (this.monthlyReportPopup && !this.monthlyReportPopup.isKilled()) {
+      this.monthlyReportPopup.close();
+      this.monthlyReportPopup = undefined;
+    }
+    const { drawWidth, drawHeight } = this.engine;
+    const popup = new MonthlyReportPopup({
+      x: drawWidth / 2,
+      y: drawHeight / 2,
+      report,
+      onClose: () => {
+        this.monthlyReportPopup = undefined;
+        onDismiss?.();
+      },
+    });
+    this.monthlyReportPopup = popup;
     this.addActor(popup);
   }
 

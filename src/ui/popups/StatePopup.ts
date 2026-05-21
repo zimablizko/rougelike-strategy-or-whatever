@@ -119,14 +119,19 @@ export class StatePopup extends ScreenPopup {
       const polVer = this.politicsManager.getVersion();
       const resVer = this.resourceManager.getResourcesVersion();
       const turnVer = this.turnManager.getTurnVersion();
+      const personVer = this.activeTab === 'storage'
+        ? (this.personManager?.getVersion() ?? 0)
+        : 0;
       if (
         polVer !== this.lastPoliticsVersion ||
         resVer !== this.lastResourceVersion ||
-        (this.activeTab === 'town-hall' && turnVer !== this.lastTurnVersion)
+        turnVer !== this.lastTurnVersion ||
+        (this.activeTab === 'storage' && personVer !== this.lastPersonVersion)
       ) {
         this.lastPoliticsVersion = polVer;
         this.lastResourceVersion = resVer;
         this.lastTurnVersion = turnVer;
+        if (this.activeTab === 'storage') this.lastPersonVersion = personVer;
         this.renderActiveTab();
       }
     }
@@ -732,11 +737,7 @@ export class StatePopup extends ScreenPopup {
     const titleColor = Color.fromHex('#f0f4f8');
     const labelColor = Color.fromHex('#b0bcc8');
 
-    const resourceEntries: {
-      label: string;
-      key: ResourceType;
-      color: string;
-    }[] = [
+    const resourceEntries: { label: string; key: ResourceType; color: string }[] = [
       { label: 'Gold', key: 'gold', color: '#f5dd90' },
       { label: 'Wood', key: 'wood', color: '#c8a86e' },
       { label: 'Stone', key: 'stone', color: '#d2d5db' },
@@ -746,33 +747,72 @@ export class StatePopup extends ScreenPopup {
       { label: 'Meat', key: 'meat', color: '#e87461' },
       { label: 'Bread', key: 'bread', color: '#d4a358' },
       { label: 'Population', key: 'population', color: '#e0c6f5' },
-      {
-        label: 'Political Power',
-        key: 'politicalPower',
-        color: '#d69cf0',
-      },
+      { label: 'Political Power', key: 'politicalPower', color: '#d69cf0' },
     ];
 
+    // ── Left column: resources ────────────────────────────────────────
     let y = 0;
-    root.addChild(
-      StatePopup.createLine(0, y, 'Resource Storage', 18, titleColor)
-    );
+    root.addChild(StatePopup.createLine(0, y, 'Resource Storage', 18, titleColor));
     y += 30;
-
     for (const entry of resourceEntries) {
-      // Label
       root.addChild(StatePopup.createLine(10, y, entry.label, 14, labelColor));
-      // Value (right-aligned via fixed x)
-      root.addChild(
-        StatePopup.createLine(
-          160,
-          y,
-          `${resources[entry.key]}`,
-          14,
-          Color.fromHex(entry.color)
-        )
-      );
+      root.addChild(StatePopup.createLine(160, y, `${resources[entry.key]}`, 14, Color.fromHex(entry.color)));
       y += 22;
+    }
+
+    // ── Vertical separator ────────────────────────────────────────────
+    const SEP_X = 256;
+    const sep = new ScreenElement({ x: SEP_X, y: 0 });
+    sep.graphics.use(new Rectangle({ width: 1, height: 460, color: Color.fromHex('#334a5e') }));
+    root.addChild(sep);
+
+    // ── Right column: monthly upkeep ──────────────────────────────────
+    const COL_R = SEP_X + 16;
+    const upkeep = this.turnManager.getUpkeepBreakdown();
+    const warnColor = Color.fromHex('#f5c179');
+    const costColor = Color.fromHex('#f2b0a6');
+    const okColor = Color.fromHex('#9fe6aa');
+    const currentGold = this.resourceManager.getResource('gold');
+
+    let ry = 0;
+    const rLine = (x: number, text: string, size: number, color: Color, gap = 5) => {
+      root.addChild(StatePopup.createLine(COL_R + x, ry, text, size, color));
+      ry += size + gap;
+    };
+
+    rLine(0, 'Monthly Upkeep', 18, titleColor, 10);
+    rLine(0, `Next: ${this.turnManager.getNextUpkeepDateLabel()}`, 13, Color.fromHex('#8fa8c0'), 14);
+
+    if (upkeep.rulerCount > 0) {
+      rLine(0, `Ruler (${upkeep.rulerCount}): ${upkeep.rulerFood} Food`, 13, costColor);
+    }
+    if (upkeep.nobleCount > 0) {
+      rLine(0, `Noble (${upkeep.nobleCount}): ${upkeep.nobleFood} Food, ${upkeep.nobleGold} Gold`, 13, costColor);
+    }
+    if (upkeep.peasantCount > 0) {
+      rLine(0, `Peasant (${upkeep.peasantCount}): ${upkeep.peasantFood} Food`, 13, costColor);
+    }
+    if (upkeep.rulerCount === 0 && upkeep.nobleCount === 0 && upkeep.peasantCount === 0) {
+      rLine(0, 'No population.', 13, Color.fromHex('#8fa8c0'));
+    }
+
+    ry += 8;
+    rLine(0, `Total Food: ${upkeep.totalFood}`, 14,
+      upkeep.totalFoodAvailable >= upkeep.totalFood ? okColor : warnColor);
+    rLine(0, `Food available: ${upkeep.totalFoodAvailable}`, 13, Color.fromHex('#8fa8c0'));
+    if (upkeep.totalGold > 0) {
+      rLine(0, `Total Gold: ${upkeep.totalGold}`, 14,
+        currentGold >= upkeep.totalGold ? okColor : warnColor);
+      rLine(0, `Gold available: ${currentGold}`, 13, Color.fromHex('#8fa8c0'));
+    }
+
+    ry += 6;
+    const foodOk = upkeep.totalFoodAvailable >= upkeep.totalFood;
+    const goldOk = currentGold >= upkeep.totalGold;
+    if (foodOk && goldOk) {
+      rLine(0, 'Upkeep is affordable.', 13, okColor);
+    } else {
+      rLine(0, 'Warning: insufficient resources!', 13, warnColor);
     }
   }
 
@@ -783,16 +823,9 @@ export class StatePopup extends ScreenPopup {
     const titleColor = Color.fromHex('#f0f4f8');
     const popColor = Color.fromHex('#e0c6f5');
     const warnColor = Color.fromHex('#f5c179');
-    const costColor = Color.fromHex('#f2b0a6');
-    const okColor = Color.fromHex('#9fe6aa');
 
     let y = 0;
-    const addLine = (
-      text: string,
-      size: number,
-      color: Color,
-      gapAfter = 5
-    ) => {
+    const addLine = (text: string, size: number, color: Color, gapAfter = 5) => {
       root.addChild(StatePopup.createLine(0, y, text, size, color));
       y += size + gapAfter;
     };
@@ -814,44 +847,6 @@ export class StatePopup extends ScreenPopup {
       freePop > 0 ? popColor : warnColor,
       12
     );
-
-    const upkeep = this.turnManager.getUpkeepBreakdown();
-    addLine('Monthly Upkeep', 16, titleColor, 8);
-    addLine(
-      `Next upkeep: ${this.turnManager.getNextUpkeepDateLabel()}`,
-      13,
-      Color.fromHex('#8fa8c0'),
-      6
-    );
-    if (upkeep.totalGold > 0) {
-      addLine(`Gold: ${upkeep.totalGold} each month`, 14, costColor);
-    }
-    addLine(
-      `Food: ${upkeep.populationFood} (${upkeep.totalPopulation} pop x 2) — meat/bread pool`,
-      14,
-      costColor
-    );
-    addLine(
-      `Food available: ${upkeep.totalFoodAvailable}`,
-      14,
-      upkeep.totalFoodAvailable >= upkeep.populationFood ? okColor : warnColor
-    );
-
-    const currentGold = this.resourceManager.getResource('gold');
-    if (
-      upkeep.totalFoodAvailable < upkeep.populationFood ||
-      currentGold < upkeep.totalGold
-    ) {
-      addLine(
-        'Warning: insufficient resources for next upkeep!',
-        13,
-        warnColor,
-        4
-      );
-      return;
-    }
-
-    addLine('Upkeep is affordable.', 13, okColor, 4);
   }
 
   // ─── Helpers ─────────────────────────────────────────────────────

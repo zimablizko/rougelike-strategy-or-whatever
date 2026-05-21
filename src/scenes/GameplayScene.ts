@@ -583,6 +583,16 @@ export class GameplayScene extends Scene {
       engine.goToScene('game-over');
       return;
     }
+    if (result.monthlyReport) {
+      this.popupController.showMonthlyReportPopup(result.monthlyReport, () => {
+        if (result.pendingRandomEvent) {
+          this.popupController.showPendingRandomEventPopup();
+        } else {
+          this.armAutoTurnForCurrentTurn();
+        }
+      });
+      return;
+    }
     if (result.pendingRandomEvent) {
       this.popupController.showPendingRandomEventPopup();
       return;

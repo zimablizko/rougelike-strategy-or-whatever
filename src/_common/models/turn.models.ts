@@ -19,6 +19,16 @@ export interface EndTurnIncomePulse {
   colorHex?: string;
 }
 
+export interface MonthlyReport {
+  month: string;
+  year: number;
+  upkeepPaid: boolean;
+  foodPaid: number;
+  goldPaid: number;
+  newArrivals: number;
+  deaths: number;
+}
+
 export interface EndTurnResult {
   passiveIncome: Partial<Record<ResourceType, number>>;
   passiveIncomePulses: EndTurnIncomePulse[];
@@ -26,14 +36,23 @@ export interface EndTurnResult {
   completedResearch?: CompletedResearchSummary;
   pendingRandomEvent?: RandomEventPresentation;
   upkeepPaid: boolean;
+  monthlyReport?: MonthlyReport;
 }
 
 export interface UpkeepBreakdown {
-  baseGold: number;
-  /** Total food need from population (2 food per population each month). */
-  populationFood: number;
+  rulerCount: number;
+  nobleCount: number;
+  peasantCount: number;
+  rulerFood: number;
+  nobleFood: number;
+  nobleGold: number;
+  peasantFood: number;
+  totalFood: number;
   totalGold: number;
-  /** Sum of all food-type resources currently available. */
   totalFoodAvailable: number;
   totalPopulation: number;
+  /** @deprecated use totalFood */
+  baseGold: number;
+  /** @deprecated use totalFood */
+  populationFood: number;
 }
